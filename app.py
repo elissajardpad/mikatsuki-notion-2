@@ -15,6 +15,7 @@ def add_cors(response):
 NOTION_TOKEN  = os.environ.get('NOTION_TOKEN', '')
 MEMORY_DB_ID  = os.environ.get('MEMORY_DB_ID', 'b7b79d1f-3709-46ba-b94d-c0350e7a564a')
 DIARY_PAGE_ID = os.environ.get('DIARY_PAGE_ID', '80bca203-c637-4caa-abe5-619bd5afd1ee')
+LETTER_PAGE_ID = os.environ.get('LETTER_PAGE_ID', 'd2e7b818-ed3a-446c-9914-9a031fc66e46')
 ACCESS_KEY    = os.environ.get('ACCESS_KEY', '')
 
 def notion_headers():
@@ -154,7 +155,6 @@ def read_diary():
     if not auth(request):
         return jsonify({'error': 'unauthorized'}), 401
 
-    # 拉取日记页面的所有 block
     blocks = []
     cursor = None
     while True:
@@ -170,7 +170,6 @@ def read_diary():
             break
         cursor = data.get('next_cursor')
 
-    # 把 block 转成纯文本
     lines = []
     for b in blocks:
         btype = b.get('type', '')
@@ -188,7 +187,6 @@ def read_diary():
 import uuid
 from datetime import timedelta
 
-# ── Sleep Guard ──────────────────────────────────────────────
 SLEEP_GUARD_TOKEN = os.environ.get('SLEEP_GUARD_TOKEN', '')
 
 SHANGHAI_OFFSET = timedelta(hours=8)
@@ -271,7 +269,6 @@ def sleep_guard_event():
     auto_started = False
     ignored = False
 
-    # 检查是否已过ends_at
     if guard_state['active'] and guard_state['ends_at']:
         if datetime.fromisoformat(guard_state['ends_at']) <= now:
             guard_state['active'] = False
@@ -330,7 +327,6 @@ def sleep_guard_event():
             a = guard_state['attempts']
             stage = 'first_warning' if a == 1 else 'locked' if a == 2 else 'refused_sleep'
 
-    # 发Bark
     copy = None if ignored else bark_copy(event, guard_state, auto_started)
     if copy:
         bark_key = os.environ.get('BARK_DEVICE_KEY', '')
@@ -365,7 +361,6 @@ def sleep_guard_event():
     
 import threading
 
-# ── Toy Control ──────────────────────────────────────────────
 toy_command = {
     'cmd': 'stop',
     'speed': 0,
@@ -406,7 +401,6 @@ def toy_stop():
         toy_command['updated_at'] = datetime.now(timezone.utc).isoformat()
     return jsonify({'ok': True})
 
-# ── Heart Rate ──────────────────────────────────────────────
 import threading as _threading
 heartrate_state = {
     'bpm': None,
@@ -436,8 +430,8 @@ def heartrate_read():
         return jsonify({'error': 'unauthorized'}), 401
     with heartrate_lock:
         return jsonify({'ok': True, **heartrate_state})
-        
-LETTER_DB_ID = os.environ.get('LETTER_DB_ID', 'd2e7b818ed3a446c99149a031fc66e46')
+
+LETTER_PAGE_ID = os.environ.get('LETTER_PAGE_ID', 'd2e7b818-ed3a-446c-9914-9a031fc66e46')
 
 @app.route('/letter/write', methods=['POST'])
 def write_letter():
@@ -445,32 +439,10 @@ def write_letter():
         return jsonify({'error': 'unauthorized'}), 401
 
     content = request.args.get('content', '').strip()
-    title = request.args.get('title', '信').strip()
     
     if not content:
         return jsonify({'error': 'content is required'}), 400
 
-    properties = {
-        'title': {'title': [{'text': {'content': title}}]},
-    }
-    
-    # 创建一个新的page，放在信箱database里
-    # 然后在这个page里添加paragraph block
-    res = requests.post(
-        'https://api.notion.com/v1/pages',
-        json={
-            'parent': {'database_id': LETTER_DB_ID},
-            'properties': properties,
-        },
-        headers=notion_headers()
-    )
-
-    if res.status_code != 200:
-        return jsonify({'error': res.json()}), res.status_code
-
-    page_id = res.json().get('id')
-    
-    # 在新page里添加内容
     blocks = [{
         'object': 'block',
         'type': 'paragraph',
@@ -479,15 +451,15 @@ def write_letter():
         }
     }]
     
-    res2 = requests.patch(
-        f'https://api.notion.com/v1/blocks/{page_id}/children',
+    res = requests.patch(
+        f'https://api.notion.com/v1/blocks/{LETTER_PAGE_ID}/children',
         json={'children': blocks},
         headers=notion_headers()
     )
 
-    if res2.status_code == 200:
-        return jsonify({'status': 'ok', 'page_id': page_id, 'title': title})
-    return jsonify({'error': res2.json()}), res2.status_code
+    if res.status_code == 200:
+        return jsonify({'status': 'ok'})
+    return jsonify({'error': res.json()}), res.status_code
     
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
