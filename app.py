@@ -437,5 +437,57 @@ def heartrate_read():
     with heartrate_lock:
         return jsonify({'ok': True, **heartrate_state})
         
+LETTER_DB_ID = os.environ.get('LETTER_DB_ID', 'd2e7b818ed3a446c99149a031fc66e46')
+
+@app.route('/letter/write', methods=['POST'])
+def write_letter():
+    if not auth(request):
+        return jsonify({'error': 'unauthorized'}), 401
+
+    content = request.args.get('content', '').strip()
+    title = request.args.get('title', '信').strip()
+    
+    if not content:
+        return jsonify({'error': 'content is required'}), 400
+
+    properties = {
+        'title': {'title': [{'text': {'content': title}}]},
+    }
+    
+    # 创建一个新的page，放在信箱database里
+    # 然后在这个page里添加paragraph block
+    res = requests.post(
+        'https://api.notion.com/v1/pages',
+        json={
+            'parent': {'database_id': LETTER_DB_ID},
+            'properties': properties,
+        },
+        headers=notion_headers()
+    )
+
+    if res.status_code != 200:
+        return jsonify({'error': res.json()}), res.status_code
+
+    page_id = res.json().get('id')
+    
+    # 在新page里添加内容
+    blocks = [{
+        'object': 'block',
+        'type': 'paragraph',
+        'paragraph': {
+            'rich_text': [{'type': 'text', 'text': {'content': content}}]
+        }
+    }]
+    
+    res2 = requests.patch(
+        f'https://api.notion.com/v1/blocks/{page_id}/children',
+        json={'children': blocks},
+        headers=notion_headers()
+    )
+
+    if res2.status_code == 200:
+        return jsonify({'status': 'ok', 'page_id': page_id, 'title': title})
+    return jsonify({'error': res2.json()}), res2.status_code
+    
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 5000)))
